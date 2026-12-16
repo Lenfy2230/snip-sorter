@@ -821,6 +821,9 @@ class MainWindow(QMainWindow):
             self.hotkeys.unregister()
         if self.tray:
             self.tray.hide()
+        job = getattr(self, "_upd", None)
+        if job is not None and job.isRunning():
+            job.wait(5000)               # let a running update check finish so closing never crashes
         e.accept()
         QApplication.instance().quit()
 
