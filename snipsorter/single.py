@@ -22,7 +22,17 @@ class SingleInstance(QObject):
         self.name = f"SnipSorter-{user}"
         self.server = None
 
-    def acquire(self) -> bool:
+    def acquire(self, wait_for_old=False) -> bool:
+        if wait_for_old:                     # restarting after an update: let the old copy close first
+            import time
+            end = time.time() + 10
+            while time.time() < end:
+                probe = QLocalSocket()
+                probe.connectToServer(self.name)
+                if not probe.waitForConnected(200):
+                    break
+                probe.disconnectFromServer()
+                time.sleep(0.3)
         sock = QLocalSocket()
         sock.connectToServer(self.name)
         if sock.waitForConnected(300):

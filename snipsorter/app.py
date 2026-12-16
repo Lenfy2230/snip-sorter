@@ -4,12 +4,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (QBuffer, QEvent, QIODevice, QObject, QRect, QRunnable, QSize, Qt,
-                            QThreadPool, QTimer, Signal)
+                            QThread, QThreadPool, QTimer, Signal)
 from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QImage, QImageReader, QKeySequence,
                            QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
@@ -18,7 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSlider, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import core, winint
+from . import core, updater as U, winint
+from .version import VERSION
 from .core import IMAGE_EXTS, Destination, SaveError, Settings
 
 log = logging.getLogger("snipsorter")
@@ -673,10 +675,32 @@ class MainWindow(QMainWindow):
         for b in (self.add_btn, self.edit_btn, self.del_btn):
             top.addWidget(b)
         top.addStretch(1)
+        self.update_btn = QPushButton("⟳ Update")
+        self.update_btn.setToolTip(f"You have v{VERSION}. Check for a newer version and install it.")
+        self.update_btn.clicked.connect(lambda: self.check_app_update(manual=True))
+        top.addWidget(self.update_btn)
         self.settings_btn = QPushButton("⚙ Settings")
         self.settings_btn.clicked.connect(self.open_settings)
         top.addWidget(self.settings_btn)
         outer.addLayout(top)
+
+        self.banner = QFrame()
+        self.banner.setObjectName("msgbar")
+        self.banner.setProperty("kind", "ok")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(12, 6, 6, 6)
+        self.banner_text = QLabel()
+        self.banner_text.setWordWrap(True)
+        self.banner_go = QPushButton("Update now")
+        self.banner_go.setObjectName("primary")
+        self.banner_go.clicked.connect(self.apply_app_update)
+        later = QPushButton("Later")
+        later.clicked.connect(self.banner.hide)
+        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_go)
+        bl.addWidget(later)
+        self.banner.hide()
+        outer.addWidget(self.banner)
 
         info = QHBoxLayout()
         self.dest_path = QLabel()
@@ -1209,11 +1233,92 @@ class MainWindow(QMainWindow):
         self.msg.show_message(text, "error" if kept else "info", timeout=8000)
         self.update_ui()
 
+    # ---------------- app updates
+    def check_app_update(self, manual=False):
+        if getattr(self, "_upd", None) is not None:
+            return
+        if not manual and time.time() - float(self.settings.last_app_check or 0) < 20 * 3600:
+            return
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText("Checking…")
+        self._upd = _Job(U.check)
+        self._upd.finished_with.connect(lambda res, err: self._app_checked(res, err, manual))
+        self._upd.start()
+
+    def _app_checked(self, res, err, manual):
+        w, self._upd = self._upd, None
+        if w is not None:
+            w.wait(1000)
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("⟳ Update")
+        if err:
+            if manual:
+                self.error("Update", f"Couldn't check for updates (are you online?).\n\n{err}")
+            return
+        self.settings.last_app_check = int(time.time())
+        self._save_settings()
+        latest, notes = res
+        if latest and U.is_newer(latest):
+            self.banner_text.setText(f"<b>Update available: v{latest}</b> (you have v{VERSION})"
+                                     + (f"<br>{notes.replace(chr(10), '<br>')}" if notes else ""))
+            self.banner.style().unpolish(self.banner)
+            self.banner.style().polish(self.banner)
+            self.banner.show()
+        elif manual:
+            self.msg.show_message(f"You're up to date (v{VERSION}).", "info", timeout=3000)
+
+    def apply_app_update(self):
+        if getattr(self, "_upd", None) is not None:
+            return
+        self.banner_go.setEnabled(False)
+        self.banner_go.setText("Updating…")
+        self._upd = _Job(U.apply_update, lambda m: None)
+        self._upd.finished_with.connect(self._app_updated)
+        self._upd.start()
+
+    def _app_updated(self, res, err):
+        w, self._upd = self._upd, None
+        if w is not None:
+            w.wait(1000)
+        self.banner_go.setEnabled(True)
+        self.banner_go.setText("Update now")
+        if err:
+            self.error("Update", f"The update didn't install; nothing was changed.\n\n{err}")
+            return
+        self.banner.hide()
+        pasted = sum(1 for it in self.items.values() if it.kind == "image")
+        note = (f"\n\nYour {pasted} unsaved pasted snip{'s' if pasted != 1 else ''} will be lost — save them first, "
+                "or choose No and restart later.") if pasted else ""
+        if self.ask("Updated", f"Updated to v{res}. Restart Snip Sorter now?{note}"):
+            if self.hotkeys:
+                self.hotkeys.unregister()
+            U.restart()
+            self.quitting = True
+            self.items.clear()
+            if self.tray:
+                self.tray.hide()
+            QApplication.instance().quit()
+
     def open_folder(self, folder):
         try:
             winint.open_folder(folder)
         except OSError as e:
             self.error("Couldn't open folder", str(e))
+
+
+class _Job(QThread):
+    """Runs one function off the UI thread; emits (result, error_text)."""
+    finished_with = Signal(object, str)
+
+    def __init__(self, fn, *args):
+        super().__init__()
+        self.fn, self.args = fn, args
+
+    def run(self):
+        try:
+            self.finished_with.emit(self.fn(*self.args), "")
+        except Exception as e:
+            self.finished_with.emit(None, str(e) or e.__class__.__name__)
 
 
 # ------------------------------------------------------------------ entry
@@ -1249,7 +1354,7 @@ def main(argv=None):
 
     from .single import SingleInstance
     single = SingleInstance()
-    if not single.acquire():
+    if not single.acquire(wait_for_old="--restarted" in argv):
         return 0                     # another copy is running — it has been asked to show itself
 
     apply_dark_theme(app)
@@ -1269,4 +1374,5 @@ def main(argv=None):
             pass
     if not ("--minimized" in argv and win.tray is not None):
         win.show()
+    QTimer.singleShot(3000, win.check_app_update)
     return app.exec()

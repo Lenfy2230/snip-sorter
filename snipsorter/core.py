@@ -48,6 +48,7 @@ class Settings:
     close_to_tray: bool = True
     thumb_size: int = 180
     tray_hint_shown: bool = False
+    last_app_check: int = 0
 
     load_warning: str = field(default="", repr=False, compare=False)
 

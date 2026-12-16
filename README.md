@@ -11,20 +11,21 @@ Free for anyone to use (MIT licence). Windows 11/10, works offline, no account, 
 saved destination folders with friendly names · **save all** or **save selected** (split one batch across folders) ·
 never overwrites · **undo last save** · global hotkey (Ctrl+Alt+V) · lives in the tray · dark theme.
 
-**Get it:** click the green **Code** button → **Download ZIP**, unzip, then follow *Install* below.
+**Get it:** go to **[Releases](../../releases/latest)**, download **`SnipSorterSetup.exe`** and double-click it. No Python and no admin rights needed. It keeps itself up to date (⟳ Update).
 
 ## Install (no admin rights needed)
 
-**If you have `SnipSorter.exe`:** put it anywhere you like, for example
-`C:\Users\<you>\AppData\Local\Programs\SnipSorter\SnipSorter.exe`, and double-click it.
-For a Start menu entry: **⚙ Settings → Add Start menu shortcut**.
+1. Download **`SnipSorterSetup.exe`** from **[Releases](../../releases/latest)**.
+2. Double-click it. It adds **Snip Sorter** to your Start menu (and desktop if you tick it) and opens it.
 
-**To build the .exe from this source:** install Python 3.10+ from python.org, then double-click
-**`build.bat`**. It sets up its own build environment, runs the tests and creates
-`dist\SnipSorter.exe` (about 5 minutes the first time). The tests use the real clipboard, so don't copy
-anything while they run.
+Updates: click **⟳ Update** (Snip Sorter also checks once a day and shows a green bar when there's a new version).
 
 Only one copy runs at a time. Starting it again just brings the window to the front.
+
+<details><summary>Build it yourself (for developers)</summary>
+
+Install Python 3.10+ and double-click `build.bat` — it runs the tests and creates `dist\SnipSorter.exe`.
+</details>
 
 ## Adding snips
 
